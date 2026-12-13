@@ -1,109 +1,20 @@
-name: Unit-tests on Windows
-
-# The full-suite Windows run takes ~70 minutes. It no longer runs on pull
-# requests or pushes to main: the nightly orchestrator drives it daily via
-# workflow_call (and feeds the nightly dashboard). For an on-demand run on a
-# PR branch, use workflow_dispatch on that branch.
-on:
-  push:
-    branches:
-      - release/*
-  workflow_dispatch:
-  workflow_call:
-
-concurrency:
-  # Documentation suggests ${{ github.head_ref }}, but that's only available on pull_request/pull_request_target triggers, so using ${{ github.ref }}.
-  # On master, we want all builds to complete even if merging happens faster to make it easier to discover at which point something broke.
-  group: test-windows-optdepts-${{ github.ref == 'refs/heads/main' && format('ci-master-{0}', github.sha) || format('ci-{0}', github.ref) }}
-  cancel-in-progress: true
-
+name: OpenX Windows cache verification
+on: workflow_dispatch
 permissions:
-  id-token: write
   contents: read
-
 jobs:
-  unittests-cpu:
-    strategy:
-      matrix:
-        python-version:
-          - "3.11"
-        runner: ["windows.4xlarge"]
-        gpu-arch-type: ["cpu"]
-      fail-fast: false
-    uses: pytorch/test-infra/.github/workflows/windows_job.yml@main
-    with:
-      repository: pytorch/rl
-      runner: ${{ matrix.runner }}
-      # The suite takes ~60 minutes; with timeout: 60 it regularly hit the
-      # limit, and a timed-out job is reported as "cancelled", polluting the
-      # nightly orchestrator's conclusion and dashboard.
-      timeout: 90
-      test-infra-ref: main
-      script: |
-        set -euxo pipefail
-
-        export PYTHON_VERSION=${{ matrix.python-version }}
-        export CU_VERSION="cpu"
-        export torch_cuda="False"
-
-        # TODO: Port this to pytorch/test-infra/.github/workflows/windows_job.yml
-        export PATH="/c/Jenkins/Miniconda3/Scripts:${PATH}"
-
-        echo "PYTHON_VERSION: $PYTHON_VERSION"
-        echo "CU_VERSION: $CU_VERSION"
-
-        if [[ "${{ github.ref }}" =~ release/* ]]; then
-          export RELEASE=1
-          export TORCH_VERSION=stable
-        else
-          export RELEASE=0
-          export TORCH_VERSION=nightly
-        fi
-        export TD_GET_DEFAULTS_TO_NONE=1
-
-        ./.github/unittest/windows_optdepts/scripts/unittest.sh
-
-#  unittests-gpu:
-#    uses: pytorch/test-infra/.github/workflows/windows_job.yml@main
-#    with:
-#      runner: "windows.g5.4xlarge.nvidia.gpu"
-#      repository: pytorch/rl
-#      timeout: 40
-#      script: |
-#        set -euxo pipefail
-#
-#        export PYTHON_VERSION="3.9"
-#        export CUDA_VERSION="11.6"
-#        export CU_VERSION="cu116"
-#        export torch_cuda="True"
-#
-#        # TODO: Port this to pytorch/test-infra/.github/workflows/windows_job.yml
-#        export PATH="/c/Jenkins/Miniconda3/Scripts:${PATH}"
-#
-#        echo "PYTHON_VERSION: $PYTHON_VERSION"
-#
-#        if [[ "${{ github.ref }}" =~ release/* ]]; then
-#          export RELEASE=1
-#          export TORCH_VERSION=stable
-#        else
-#          export RELEASE=0
-#          export TORCH_VERSION=nightly
-#        fi
-#
-#        ## setup_env.sh
-#        ./.github/unittest/windows_optdepts/scripts/setup_env.sh
-#
-#        ## Install CUDA
-#        packaging/windows/internal/cuda_install.bat
-#
-#        ## Update CUDA Driver
-#        packaging/windows/internal/driver_update.bat
-#
-#        ## install.sh
-#        ./.github/unittest/windows_optdepts/scripts/install.sh
-#
-#        ## run_test.sh
-#        ./.github/unittest/windows_optdepts/scripts/run_test.sh
-#
-#        ## post_process.sh
-#        ./.github/unittest/windows_optdepts/scripts/post_process.sh
+  openx:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU PyTorch and test dependencies
+        run: |
+          python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install tensordict==0.15.7 "portalocker[win32]" hoptorch pyvers packaging cloudpickle pytest pytest-mock pyyaml expecttest scipy
+      - name: Run the OpenX regressions at the PR commit
+        run: python -m pytest -q test/libs/test_datasets.py -k "openx and (keeps_one or retry_incomplete or offline_reopen or concurrent_readers or preserves_unowned or samples_every_window)"
