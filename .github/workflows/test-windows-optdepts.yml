@@ -18,3 +18,5 @@ jobs:
           python -m pip install tensordict==0.15.7 "portalocker[win32]" hoptorch pyvers packaging cloudpickle pytest pytest-mock pyyaml expecttest scipy
       - name: Run the OpenX regressions at the PR commit
         run: python -m pytest -q test/libs/test_datasets.py -k "openx and (keeps_one or retry_incomplete or offline_reopen or concurrent_readers or preserves_unowned or samples_every_window)"
+      - name: Verify process exits at both publication renames and refresh with a live reader
+        run: python openx_process_probe.py
